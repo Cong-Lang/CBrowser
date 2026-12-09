@@ -4,6 +4,7 @@
   "description": "CBrowser",
   "main": "./out/main/index.js",
   "type": "module",
+  "license": "MIT",
   "author": {
     "name": "hhcl233",
     "email": "m18713932098@163.com"
