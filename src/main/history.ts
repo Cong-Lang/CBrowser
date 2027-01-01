@@ -3,64 +3,53 @@ import type { History } from '../shared/types/history'
 import { getStore, setStore } from './store'
 import { getShellWebContents } from './window'
 
+const HISTORY_CACHE_KEY = 'history'
+const BROADCAST_COUNT = 200
+
 let histories = new Map<string, History>()
 let broadcastScheduled = false
 
-export function setLink(link: string, title: string): void {
-  const nowTime = Date.now()
-  histories.delete(link)
-  histories.set(link, {
-    time: nowTime,
-    title: title
-  })
+/** 记录一次访问,同一地址只保留最新一条 */
+export function setLink(url: string, title: string): void {
+  histories.delete(url)
+  histories.set(url, { time: Date.now(), title })
   scheduleBroadcast()
   saveHistory()
 }
 
-export function updateLinkData(link: string, title: string): void {
-  const nowTime = Date.now()
-  histories.set(link, {
-    time: histories.get(link)?.time ?? nowTime,
-    title: title
-  })
+/** 页面标题更新后刷新对应记录 */
+export function updateLinkData(url: string, title: string): void {
+  const record = histories.get(url)
+  if (record) {
+    record.title = title
+  } else {
+    histories.set(url, { time: Date.now(), title })
+  }
   scheduleBroadcast()
   saveHistory()
 }
 
-export function getHistorise(offset?: number, count?: number): [string, History][] {
-  if (offset != undefined && count != undefined) {
-    const offsetHistorise = Array.from(histories.entries())
-      .reverse()
-      .slice(offset, offset + count)
-    return offsetHistorise
-  }
-  return Array.from(histories.entries()).reverse()
-}
-
-export function generateTestHistory(): void {
-  for (let i = 0; i < 800; i++) {
-    histories.set(`test-${i}`, {
-      time: 0,
-      title: `title-${i}`
-    })
-  }
+/** 按访问时间倒序分页读取 */
+export function getHistory(offset = 0, count?: number): [string, History][] {
+  const entries = Array.from(histories.entries()).reverse()
+  return count === undefined ? entries : entries.slice(offset, offset + count)
 }
 
 function scheduleBroadcast(): void {
   if (broadcastScheduled) return
   broadcastScheduled = true
-  const contents = getShellWebContents()
-  if (!contents) return
-  contents.send(HistoryChannel.State, getHistorise(0, 200))
-  broadcastScheduled = false
+  setImmediate(() => {
+    broadcastScheduled = false
+    getShellWebContents()?.send(HistoryChannel.State, getHistory(0, BROADCAST_COUNT))
+  })
 }
 
-export function saveHistory(): void {
-  setStore('history', Array.from(histories.entries()))
+function saveHistory(): void {
+  setStore(HISTORY_CACHE_KEY, Array.from(histories.entries()))
 }
 
 export function readHistory(): void {
-  const localHistory = getStore('history')
+  const localHistory = getStore(HISTORY_CACHE_KEY)
   if (isHistoryArray(localHistory)) {
     histories = new Map(localHistory)
   }

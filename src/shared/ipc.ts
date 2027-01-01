@@ -1,10 +1,10 @@
 /**
- * 主进程与渲染进程之间的IPC契约
+ * 主进程与渲染进程之间的 IPC 契约
  */
 export const TabsChannel = {
   /** 主进程推送完整标签页快照 */
   State: 'tabs:state',
-  /** 渲染进程主动拉取一次快照(用于首帧/重载后补齐) */
+  /** 渲染进程拉取一次快照,用于首帧或重载后补齐 */
   Get: 'tabs:get',
   /** 新建标签页 */
   Create: 'tabs:create',
@@ -23,7 +23,7 @@ export const TabsChannel = {
 export const ExtensionsChannel = {
   /** 主进程推送已加载扩展列表 */
   State: 'extensions:state',
-  /** 渲染进程主动拉取一次扩展列表 */
+  /** 渲染进程拉取一次扩展列表 */
   Get: 'extensions:get'
 } as const
 
@@ -43,23 +43,25 @@ export const MenuChannel = {
 export const DownloadChannel = {
   /** 主进程把下载数据提供给渲染进程 */
   Data: 'download:data'
-}
+} as const
 
 export const WindowChannel = {
-  /** 更新webview位置 */
+  /** 更新内容视图的位置和尺寸 */
   UpdateSize: 'window:update'
-}
+} as const
 
 export const HistoryChannel = {
-  /** 获取历史记录 */
-  GetHistorise: 'history:get',
-  /** 主进程推送完整历史记录快照 */
+  /** 分页读取历史记录 */
+  Get: 'history:get',
+  /** 主进程推送最新的历史记录 */
   State: 'history:state'
-}
+} as const
 
 export const ConfigChannel = {
-  /** 获取本地配置 */
+  /** 读取本地配置 */
   GetLocalConfig: 'config:get',
-  /** 更新本地配置 */
-  SetLocalConfig: 'config:set'
-}
+  /** 保存本地配置 */
+  SetLocalConfig: 'config:set',
+  /** 主进程推送最新配置 */
+  State: 'config:state'
+} as const

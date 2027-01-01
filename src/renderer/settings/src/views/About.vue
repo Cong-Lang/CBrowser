@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import browserInfo from '../../../../../package.json'
 
-document.title = '设置 - 关于CBrowser'
+document.title = '设置 - 关于 CBrowser'
 </script>
 
 <template>

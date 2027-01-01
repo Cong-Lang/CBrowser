@@ -1,4 +1,4 @@
-import { computed, readonly, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, ref, type ComputedRef } from 'vue'
 import type { Tab, TabsState } from '../../../../shared/types/tabs'
 
 const state = ref<TabsState>({
@@ -12,7 +12,7 @@ let stopListening: (() => void) | null = null
 
 function accept(next: TabsState): void {
   // 丢弃乱序到达的旧快照
-  if (!next || next.revision <= state.value.revision) return
+  if (next.revision <= state.value.revision) return
   state.value = next
 }
 
@@ -27,13 +27,11 @@ function start(): void {
 export function useTabs(): {
   tabs: ComputedRef<Tab[]>
   activeTabId: ComputedRef<string | null>
-  state: Readonly<Ref<TabsState>>
 } {
   start()
   return {
     tabs: computed(() => state.value.tabs),
-    activeTabId: computed(() => state.value.activeTabId),
-    state: readonly(state) as Readonly<Ref<TabsState>>
+    activeTabId: computed(() => state.value.activeTabId)
   }
 }
 
@@ -42,4 +40,8 @@ export function disposeTabs(): void {
   stopListening?.()
   stopListening = null
   started = false
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(disposeTabs)
 }

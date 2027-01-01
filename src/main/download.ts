@@ -1,87 +1,63 @@
-import { type DownloadItem as DownloadInstance } from 'electron'
+import { session, type DownloadItem as DownloadInstance } from 'electron'
 import { getShellWebContents } from './window'
 import { DownloadChannel } from '../shared/ipc'
-import { DownloadState, DownloadItem } from '../shared/types/download'
+import type { DownloadItem, DownloadState } from '../shared/types/download'
 
 interface DownloadRecord {
   fileName: string
   progress: number
-  id: string
-  item: DownloadInstance
 }
 
-// 下载数据
-const downloadData: DownloadRecord[] = []
-let itemIndex = 0
+const records: DownloadRecord[] = []
 let revision = 0
-let cache: DownloadItem[] = []
 let scheduled = false
 
-function toItem(download: DownloadRecord): DownloadItem {
-  return {
-    fileName: download.fileName,
-    progress: download.progress
-  }
-}
-
-function toItems(downloads: DownloadRecord[]): DownloadItem[] {
-  return downloads.map(toItem)
-}
-
-export function newDownload(fileName: string, progress: number, item: DownloadInstance): void {
-  const data = { fileName, progress, item, id: `download-${itemIndex}` }
-  downloadData.push(data)
-  itemIndex += 1
-  scheduleBroadcast()
-
-  const totalBytes = item.getTotalBytes() === 0 ? 1 : 0
-
-  const handleUpdate = (_event: unknown, state: 'progressing' | 'interrupted'): void => {
-    if (state === 'interrupted') {
-      console.log('下载任务被中断')
-    } else if (state === 'progressing') {
-      if (item.isPaused()) {
-        console.log('下载已暂停')
-      } else {
-        // 计算进度
-        const receivedBytes = item.getReceivedBytes()
-        const progress = Math.round((receivedBytes / totalBytes) * 100)
-        data.progress = progress
-        console.log(`下载进度 ${progress}`)
-      }
-    }
-    scheduleBroadcast()
-  }
-  // 监听状态更新
-  item.removeListener('updated', handleUpdate)
-  item.on('updated', handleUpdate)
-
-  item.once('done', (_event, state) => {
-    item.removeListener('updated', handleUpdate)
-
-    if (state === 'completed') {
-      data.progress = 100
-      console.log('下载成功')
-    } else {
-      console.log(`下载失败: ${state}`)
-    }
-    scheduleBroadcast()
-  })
+function toItems(): DownloadItem[] {
+  return records.map(({ fileName, progress }) => ({ fileName, progress }))
 }
 
 export function getDownloadSnapshot(): DownloadState {
-  return { revision, downloads: cache }
+  return { revision, downloads: toItems() }
 }
 
-export function scheduleBroadcast(): void {
+function publish(): void {
   if (scheduled) return
   scheduled = true
   setImmediate(() => {
     scheduled = false
-    cache = toItems(downloadData)
     revision += 1
-    const contents = getShellWebContents()
-    if (!contents) return
-    contents.send(DownloadChannel.Data, getDownloadSnapshot())
+    getShellWebContents()?.send(DownloadChannel.Data, getDownloadSnapshot())
+  })
+}
+
+function trackDownload(item: DownloadInstance): void {
+  const record: DownloadRecord = { fileName: item.getFilename(), progress: 0 }
+  records.push(record)
+  publish()
+
+  item.on('updated', (_event, state) => {
+    if (state === 'progressing' && !item.isPaused()) {
+      const totalBytes = item.getTotalBytes()
+      if (totalBytes > 0) {
+        record.progress = Math.min(100, Math.round((item.getReceivedBytes() / totalBytes) * 100))
+      }
+    }
+    publish()
+  })
+
+  item.once('done', (_event, state) => {
+    if (state === 'completed') {
+      record.progress = 100
+    } else {
+      console.warn(`[download] 下载中断 ${record.fileName}: ${state}`)
+    }
+    publish()
+  })
+}
+
+/** 全局只需注册一次,否则每个新标签页都会重复监听 */
+export function initDownloads(): void {
+  session.defaultSession.on('will-download', (_event, item) => {
+    trackDownload(item)
   })
 }

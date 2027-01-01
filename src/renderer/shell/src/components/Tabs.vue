@@ -6,21 +6,12 @@ import { useTabs } from '../stores/tabs'
 
 const { tabs, activeTabId } = useTabs()
 
-const emits = defineEmits<{
-  startDarg: []
-  endDarg: []
-}>()
-
-/**
- * 地址栏是受控但可被本地编辑的输入框
- */
-
+/** 地址栏草稿,编辑期间覆盖标签页的真实地址 */
 const drafts = reactive<Record<string, string>>({})
 const editingTabId = ref<string | null>(null)
 const displayUrl = (tab: Tab): string => drafts[tab.id] ?? tab.url
 
-// 标签页关闭后清掉它的草稿
-// 避免 id 复用时残留
+// 标签页关闭后清掉草稿,避免 id 复用时残留
 watch(tabs, (list) => {
   const alive = new Set(list.map((tab) => tab.id))
   for (const id of Object.keys(drafts)) {
@@ -50,64 +41,46 @@ const cancelEdit = (tabId: string): void => {
   delete drafts[tabId]
 }
 
-const activate = (tabId: string): void => {
-  window.cb.tabs.activate(tabId)
-}
+const activate = (tabId: string): void => window.cb.tabs.activate(tabId)
+const createTab = (): void => window.cb.tabs.create()
+const closeTab = (tabId: string): void => window.cb.tabs.close(tabId)
 
-const createTab = (): void => {
-  window.cb.tabs.create()
-}
-
-const closeTab = async (tabId: string): Promise<void> => {
-  window.cb.tabs.close(tabId)
-}
-
-/**
- * 拖拽排序
- */
-let dargSyncing = false
-const isDarg = ref(false)
-
+/** 拖拽期间先用本地顺序渲染,主进程确认后切回快照 */
+const dragging = ref(false)
 const localOrder = ref<Tab[] | null>(null)
-
-const displayTabs = computed<Tab[]>(() => localOrder.value ?? tabs.value)
+const displayTabs = computed(() => localOrder.value ?? tabs.value)
 
 const onDragStart = (): void => {
-  isDarg.value = true
-  emits('startDarg')
+  dragging.value = true
   localOrder.value = [...tabs.value]
 }
 
 const onOrderUpdate = (next: Tab[]): void => {
   localOrder.value = next
-  const order = localOrder.value
-  if (!order) return
-  window.cb.tabs.reorder(order.map((tab) => tab.id))
+  window.cb.tabs.reorder(next.map((tab) => tab.id))
 }
 
-const onDragEnd = async (): Promise<void> => {
+const onDragEnd = (): void => {
+  // 等这轮重排触发的状态推送落地后再开过渡动画
   nextTick(() => {
-    isDarg.value = false
+    dragging.value = false
   })
-
-  emits('endDarg')
-  const order = localOrder.value
-  if (!order) return
-  dargSyncing = true
-  window.cb.tabs.reorder(order.map((tab) => tab.id))
 }
 
-window.cb.tabs.onState(() => {
-  // 拖拽更改同步后再删除本地tab顺序
-  if (dargSyncing) {
-    localOrder.value = null
-    dargSyncing = false
-  }
+// 主进程顺序追上本地顺序后清掉本地副本
+// 若期间有标签页增删则直接放弃本地顺序
+watch(tabs, (list) => {
+  const order = localOrder.value
+  if (!order) return
+  const sameOrder =
+    list.length === order.length && list.every((tab, index) => tab.id === order[index].id)
+  const sameTabs = list.every((tab) => order.some((item) => item.id === tab.id))
+  if (sameOrder || !sameTabs) localOrder.value = null
 })
 
 const openTabMenu = async (tabId: string, event: MouseEvent): Promise<void> => {
   event.stopPropagation()
-  const tab = tabs.value.find((tab) => tab.id === tabId)
+  const tab = tabs.value.find((item) => item.id === tabId)
   if (!tab) return
   const itemId = await window.cb.contextMenu.open(
     [
@@ -141,11 +114,11 @@ onBeforeUnmount(() => {
     @update:model-value="onOrderUpdate"
     @end="onDragEnd"
   >
-    <TransitionGroup tag="div" class="sort-target" :name="!isDarg ? 'fade' : undefined">
+    <TransitionGroup tag="div" class="sort-target" :name="dragging ? undefined : 'fade'">
       <div
         v-for="tab in displayTabs"
         :key="tab.id"
-        :class="{ tab: true, input: activeTabId === tab.id, noDarg: !isDarg }"
+        :class="['tab', { input: activeTabId === tab.id, dragging }]"
       >
         <m3e-button
           v-if="activeTabId !== tab.id"
@@ -252,7 +225,7 @@ onBeforeUnmount(() => {
       flex-shrink: 1;
       flex-basis: auto;
       transform-origin: center;
-      &.noDarg {
+      &:not(.dragging) {
         transition: all 0.35s cubic-bezier(0.42, 1.67, 0.21, 0.9);
       }
       &.input {
@@ -312,13 +285,11 @@ onBeforeUnmount(() => {
   transition: all 0.35s cubic-bezier(0.42, 1.67, 0.21, 0.9);
 }
 
-/** 进入动画 */
 .fade-enter-from {
   opacity: 0;
   flex-grow: 0 !important;
 }
 
-/** 离开动画 */
 .fade-leave-to {
   opacity: 0;
   flex-grow: 0 !important;

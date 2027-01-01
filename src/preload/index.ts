@@ -16,64 +16,52 @@ import type { TabsState } from '../shared/types/tabs'
 import type { ExtensionsState } from '../shared/types/extensions'
 import type { Menu, MenuResult } from '../shared/types/menu'
 import type { CbApi, MenuShowPayload } from '../shared/types/api'
-import { DownloadState } from '../shared/types/download'
-import { WebviewSize } from '../shared/types/window'
-import { History, HistoryState } from '../shared/types/history'
-import { Config } from '../shared/types/config'
+import type { DownloadState } from '../shared/types/download'
+import type { WebviewSize } from '../shared/types/window'
+import type { HistoryState } from '../shared/types/history'
+import type { Config } from '../shared/types/config'
+
+/** 订阅主进程推送,返回取消订阅函数 */
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: unknown, payload: T): void => listener(payload)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
 
 /**
- * 暴露给渲染进程的受限API
- * 订阅函数统一返回取消订阅闭包,组件卸载时精确移除自己的监听
+ * 暴露给渲染进程的受限 API
  */
 const api: CbApi = {
   tabs: {
-    /** 订阅主进程推送的完整快照 */
-    onState(listener: (state: TabsState) => void): () => void {
-      const handler = (_event: unknown, state: TabsState): void => listener(state)
-      ipcRenderer.on(TabsChannel.State, handler)
-      return () => {
-        ipcRenderer.removeListener(TabsChannel.State, handler)
-      }
-    },
-    /** 主动拉取一次快照 */
-    get(): Promise<TabsState> {
-      return ipcRenderer.invoke(TabsChannel.Get)
-    },
-    create(url?: string): void {
+    onState: (listener) => subscribe<TabsState>(TabsChannel.State, listener),
+    get: () => ipcRenderer.invoke(TabsChannel.Get),
+    create: (url?: string) => {
       ipcRenderer.send(TabsChannel.Create, url)
     },
-    activate(tabId: string): void {
+    activate: (tabId: string) => {
       ipcRenderer.send(TabsChannel.Activate, tabId)
     },
-    close(tabId: string): void {
+    close: (tabId: string) => {
       ipcRenderer.send(TabsChannel.Close, tabId)
     },
-    reorder(orderedIds: string[]): void {
+    reorder: (orderedIds: string[]) => {
       ipcRenderer.send(TabsChannel.Reorder, orderedIds)
     },
-    navigate(tabId: string, input: string): void {
+    navigate: (tabId: string, input: string) => {
       ipcRenderer.send(TabsChannel.Navigate, tabId, input)
     },
-    reload(tabId: string): void {
+    reload: (tabId: string) => {
       ipcRenderer.send(TabsChannel.Reload, tabId)
     }
   },
   extensions: {
-    onState(listener: (state: ExtensionsState) => void): () => void {
-      const handler = (_event: unknown, state: ExtensionsState): void => listener(state)
-      ipcRenderer.on(ExtensionsChannel.State, handler)
-      return () => {
-        ipcRenderer.removeListener(ExtensionsChannel.State, handler)
-      }
-    },
-    get(): Promise<ExtensionsState> {
-      return ipcRenderer.invoke(ExtensionsChannel.Get)
-    }
+    onState: (listener) => subscribe<ExtensionsState>(ExtensionsChannel.State, listener),
+    get: () => ipcRenderer.invoke(ExtensionsChannel.Get)
   },
   contextMenu: {
-    /**
-     * 打开上下文菜单并等待结果
-     */
+    /** 打开上下文菜单并等待结果 */
     open(items: Menu[], x: number, y: number): Promise<string | null> {
       return new Promise((resolve) => {
         void ipcRenderer
@@ -95,58 +83,34 @@ const api: CbApi = {
     }
   },
   download: {
-    /** 下载数据更新事件 */
-    onState(listener: (state: DownloadState) => void): () => void {
-      const handler = (_event: unknown, state: DownloadState): void => listener(state)
-      ipcRenderer.on(DownloadChannel.Data, handler)
-      return () => {
-        ipcRenderer.removeListener(DownloadChannel.Data, handler)
-      }
-    }
+    onState: (listener) => subscribe<DownloadState>(DownloadChannel.Data, listener)
   },
   window: {
-    /** 更新webview位置 */
-    updateSize(size: WebviewSize): void {
+    updateSize: (size: WebviewSize) => {
       ipcRenderer.send(WindowChannel.UpdateSize, size)
     }
   },
   history: {
-    /** 获取历史记录 */
-    getHistorise(offset: number, conut: number): Promise<[string, History][]> {
-      return ipcRenderer.invoke(HistoryChannel.GetHistorise, offset, conut)
-    },
-    /** 更新历史记录事件 */
-    onState(listener: (state: HistoryState) => void): () => void {
-      const handler = (_event: unknown, state: HistoryState): void => listener(state)
-      ipcRenderer.on(HistoryChannel.State, handler)
-      return () => {
-        ipcRenderer.removeListener(HistoryChannel.State, handler)
-      }
-    }
+    getHistory: (offset: number, count: number): Promise<HistoryState> =>
+      ipcRenderer.invoke(HistoryChannel.Get, offset, count),
+    onState: (listener) => subscribe<HistoryState>(HistoryChannel.State, listener)
   },
   /** 仅菜单窗口使用 */
   menuHost: {
-    onShow(listener: (payload: MenuShowPayload) => void): () => void {
-      const handler = (_event: unknown, payload: MenuShowPayload): void => listener(payload)
-      ipcRenderer.on(MenuChannel.Show, handler)
-      return () => {
-        ipcRenderer.removeListener(MenuChannel.Show, handler)
-      }
-    },
-    select(requestId: string, itemId: string): void {
+    onShow: (listener) => subscribe<MenuShowPayload>(MenuChannel.Show, listener),
+    select: (requestId: string, itemId: string) => {
       ipcRenderer.send(MenuChannel.Select, requestId, itemId)
     },
-    dismiss(requestId: string): void {
+    dismiss: (requestId: string) => {
       ipcRenderer.send(MenuChannel.Dismiss, requestId)
     }
   },
   config: {
-    async get(): Promise<Config> {
-      return await ipcRenderer.invoke(ConfigChannel.GetLocalConfig)
-    },
-    set(config: Config) {
+    get: (): Promise<Config> => ipcRenderer.invoke(ConfigChannel.GetLocalConfig),
+    set: (config: Config) => {
       ipcRenderer.send(ConfigChannel.SetLocalConfig, config)
-    }
+    },
+    onState: (listener) => subscribe<Config>(ConfigChannel.State, listener)
   }
 }
 

@@ -10,10 +10,10 @@ import {
   setContentView
 } from './window'
 import { TabsChannel } from '../shared/ipc'
-import { newDownload } from './download'
 import { setLink, updateLinkData } from './history'
 
 const DEFAULT_URL = 'https://www.bing.com'
+const USER_AGENT_PATTERN = /Electron\/(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)\s?/g
 
 interface TabRecord {
   id: string
@@ -21,25 +21,23 @@ interface TabRecord {
   url: string
   title: string
   icon: string
+  /** 渲染进程是否已崩溃 */
   crash: boolean
-  /**
-   * 是否正在加载。
-   *
-   * 取值来自`webContents.isLoading()`
-   */
+  /** 是否正在加载,取值来自 `webContents.isLoading()` */
   loading: boolean
   destroyed: boolean
 }
 
-/** id递增计数器 */
+/** id 递增计数器 */
 let nextTabSeq = 1
 
-/** 每次状态变更递增 */
+/** 快照版本号,每次状态变更递增 */
 let revision = 0
 
 const tabs: TabRecord[] = []
 let activeTabId: string | null = null
 let extensions: ElectronChromeExtensions | null = null
+let broadcastScheduled = false
 
 export function initTabs(instance: ElectronChromeExtensions): void {
   extensions = instance
@@ -66,48 +64,34 @@ function toSnapshot(): TabsState {
   }
 }
 
-/** 获取tabs */
+/** 当前所有标签页 */
 export function getTabs(): TabRecord[] {
   return tabs
 }
 
-/** 供`tabs:get`使用
- * 不改变 revision*/
+/** 供 `tabs:get` 使用,不改变 revision */
 export function getTabsSnapshot(): TabsState {
   return toSnapshot()
 }
 
-/** 由webContents反查标签页id */
+/** 由 webContents 反查标签页 id */
 export function getTabIdByWebContents(contents: WebContents): string | null {
   const record = tabs.find((tab) => !tab.destroyed && tab.view.webContents === contents)
   return record ? record.id : null
 }
 
-let broadcastScheduled = false
-
-/**
- * 广播状态变更
- */
-function scheduleBroadcast(): void {
+/** 合并同一轮事件里的多次变更,只推送一次快照 */
+export function publishTabs(): void {
   if (broadcastScheduled) return
   broadcastScheduled = true
   setImmediate(() => {
     broadcastScheduled = false
     revision += 1
-    const contents = getShellWebContents()
-    if (!contents) return
-    contents.send(TabsChannel.State, toSnapshot())
+    getShellWebContents()?.send(TabsChannel.State, toSnapshot())
   })
 }
 
-/** 状态发生变化时调用
- * 内部做合并
- * 可以放心地频繁调用 */
-export function publishTabs(): void {
-  scheduleBroadcast()
-}
-
-// 把用户输入的地址栏文本转成可导航的 URL
+/** 把地址栏文本转成可导航的 URL */
 export function resolveUserInput(input: string): string {
   const text = input.trim()
   if (!text) return DEFAULT_URL
@@ -124,8 +108,8 @@ function applyActive(tabId: string | null): void {
   activeTabId = tabId
   const record = tabId ? findTab(tabId) : undefined
   setContentView(record ? record.view : null)
+  // 同步给扩展系统,否则 chrome.tabs.query({ active: true }) 会返回旧标签页
   if (record && extensions && !record.view.webContents.isDestroyed()) {
-    // 让扩展系统知道活动标签页变了,否则chrome.tabs.query({active:true})会返回旧标签页
     extensions.selectTab(record.view.webContents)
   }
 }
@@ -137,26 +121,15 @@ export function activateTab(tabId: string): void {
   publishTabs()
 }
 
-/** 按id顺序重排 */
+/** 按给定 id 顺序重排,未提到的标签页保持原相对顺序排在后面 */
 export function reorderTabs(orderedIds: string[]): void {
-  const known = new Map(tabs.map((tab) => [tab.id, tab]))
-  const reordered: TabRecord[] = []
+  const rank = new Map(orderedIds.map((id, index) => [id, index]))
+  const fallback = orderedIds.length
+  const reordered = [...tabs].sort(
+    (a, b) => (rank.get(a.id) ?? fallback) - (rank.get(b.id) ?? fallback)
+  )
 
-  for (const id of orderedIds) {
-    const record = known.get(id)
-    if (record && !reordered.includes(record)) {
-      reordered.push(record)
-      known.delete(id)
-    }
-  }
-  // 渲染进程没提到的标签页(例如重排期间新建的)保持原有相对顺序追加在后面
-  for (const record of tabs) {
-    if (known.has(record.id)) reordered.push(record)
-  }
-
-  const changed =
-    reordered.length !== tabs.length || reordered.some((record, i) => tabs[i] !== record)
-  if (!changed) return
+  if (reordered.every((record, index) => tabs[index] === record)) return
 
   tabs.splice(0, tabs.length, ...reordered)
   publishTabs()
@@ -169,7 +142,7 @@ export function navigateTab(tabId: string, input: string): void {
   record.url = url
   publishTabs()
   record.view.webContents.loadURL(url).catch((error) => {
-    console.warn(`[tabs] navigate failed ${url}:`, error)
+    console.warn(`[tabs] 导航失败 ${url}:`, error)
   })
 }
 
@@ -182,8 +155,7 @@ export function reloadTab(tabId: string): void {
 export function closeTab(tabId: string): void {
   const record = findTab(tabId)
   if (!record) return
-  // 真正的状态清理统一放在'destroyed'回调里,
-  // 保证无论关闭来自UI、window.close()还是渲染进程崩溃,结果都一致
+  // 状态清理统一放在 destroyed 回调里,保证任何关闭来源的结果一致
   if (record.view.webContents.isDestroyed()) {
     disposeTab(record)
   } else {
@@ -204,7 +176,7 @@ function disposeTab(record: TabRecord): void {
   }
 
   if (activeTabId === record.id) {
-    // 优先激活原位置的邻居,行为与主流浏览器一致
+    // 优先激活原位置的邻居
     const fallback = tabs[Math.min(index, tabs.length - 1)]
     applyActive(fallback ? fallback.id : null)
   }
@@ -215,7 +187,7 @@ function disposeTab(record: TabRecord): void {
 export function createTab(url?: string, activate = true): TabRecord | null {
   if (!extensions || !hasMainWindow()) return null
 
-  const window = getMainWindow()
+  const mainWindow = getMainWindow()
   const browserSession = session.defaultSession
   const record: TabRecord = {
     id: `tab-${nextTabSeq++}`,
@@ -224,41 +196,35 @@ export function createTab(url?: string, activate = true): TabRecord | null {
     title: '',
     icon: '',
     loading: false,
-    destroyed: false,
-    crash: false
+    crash: false,
+    destroyed: false
   }
 
-  // 设置页面圆角
   record.view.setBorderRadius(16)
   tabs.push(record)
-  extensions.addTab(record.view.webContents, window)
+  extensions.addTab(record.view.webContents, mainWindow)
   record.view.webContents.setUserAgent(
-    browserSession
-      .getUserAgent()
-      .replace(/Electron\/(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)\s?/g, '')
-      .trim()
+    browserSession.getUserAgent().replace(USER_AGENT_PATTERN, '').trim()
   )
 
-  attachTabEvents(record, window)
-  // generateTestHistory()
+  attachTabEvents(record, mainWindow)
 
   if (activate) {
     applyActive(record.id)
   }
-  // 先让UI看到这个标签页,再发起加载
+  // 先让渲染进程看到标签页,再发起加载
   publishTabs()
 
   record.view.webContents.loadURL(record.url).catch((error) => {
-    // 加载失败不影响标签页存在;真实 URL 由 did-navigate 系列事件同步
-    console.warn(`[tabs] initial load failed ${record.url}:`, error)
+    // 加载失败不影响标签页存在,真实地址由导航事件同步
+    console.warn(`[tabs] 首次加载失败 ${record.url}:`, error)
   })
 
   return record
 }
 
-function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
+function attachTabEvents(record: TabRecord, mainWindow: BrowserWindow): void {
   const contents = record.view.webContents
-
   const alive = (): boolean => !record.destroyed && !contents.isDestroyed()
 
   contents.setWindowOpenHandler(({ url }) => {
@@ -270,18 +236,17 @@ function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
     event.preventDefault()
     if (!alive() || record.title === title) return
     record.title = title
-    // 更新历史记录标题
-    updateLinkData(record.url, record.title)
-
+    updateLinkData(record.url, title)
     publishTabs()
   })
 
   contents.on('page-favicon-updated', (event, favicons) => {
     event.preventDefault()
-    const icon = favicons[0] ?? ''
-    if (!alive() || record.icon === icon) return
-    record.icon = `cb-icon:${encodeURIComponent(icon)}`
-    console.log(record.icon)
+    const icon = favicons[0]
+    if (!alive() || !icon) return
+    const nextIcon = `cb-icon:${encodeURIComponent(icon)}`
+    if (record.icon === nextIcon) return
+    record.icon = nextIcon
     publishTabs()
   })
 
@@ -299,9 +264,7 @@ function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
   })
 
   contents.on('did-navigate', (_event, url) => {
-    // 历史记录添加
-    setLink(record.url, record.title)
-
+    setLink(url, record.title)
     syncUrl(url, true)
   })
 
@@ -309,15 +272,11 @@ function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
     syncUrl(url, isMainFrame)
   })
 
-  /**
-   * 加载状态直接读`webContents.isLoading()`,不自己累加计数
-   */
+  // 加载状态直接读 `webContents.isLoading()`,不自己累加计数
   const syncLoading = (): void => {
     if (!alive()) return
     record.crash = false
-    const loading = contents.isLoading()
-    record.loading = loading
-
+    record.loading = contents.isLoading()
     publishTabs()
   }
 
@@ -326,18 +285,16 @@ function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
   contents.on('did-finish-load', syncLoading)
   contents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
     syncLoading()
-    // -3是用户主动中断,不算错误
+    // -3 是用户主动中断,不算错误
     if (isMainFrame && errorCode !== -3) {
-      console.warn(`[tabs] load failed ${errorCode}: ${errorDescription}`)
+      console.warn(`[tabs] 加载失败 ${errorCode}: ${errorDescription}`)
     }
   })
 
   contents.on('render-process-gone', () => {
-    // 渲染进程没了,必须手动结束加载态
     if (record.destroyed) return
     record.crash = true
     record.loading = false
-
     publishTabs()
   })
 
@@ -373,17 +330,7 @@ function attachTabEvents(record: TabRecord, window: BrowserWindow): void {
         copyAddress: () => '复制链接地址      '
       }
     })
-    menu.popup({ window })
-  })
-
-  contents.session.on('will-download', (_event, item) => {
-    const fileName = item.getFilename()
-
-    // 设置默认下载路径
-    // item.setSavePath(savePath)
-
-    console.log(`开始下载 ${fileName}`)
-    newDownload(fileName, 0, item)
+    menu.popup({ window: mainWindow })
   })
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-document.title = '设置 - 关于CBrowser'
+document.title = '设置 - 个人'
 </script>
 
 <template>

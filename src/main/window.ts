@@ -2,12 +2,12 @@ import { BrowserWindow, WebContentsView, shell, type Rectangle } from 'electron'
 import { join } from 'node:path'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { type WebviewSize } from '../shared/types/window'
+import type { WebviewSize } from '../shared/types/window'
 
 /** 顶部标签栏高度 */
 export const TOOLBAR_HEIGHT = 44
 
-/** Webview宽高和坐标 */
+/** Webview 的坐标和尺寸,由渲染进程上报 */
 const webviewSize: WebviewSize = {
   x: null,
   y: null,
@@ -17,20 +17,16 @@ const webviewSize: WebviewSize = {
 
 let mainWindow: BrowserWindow | null = null
 
-/**
- * 当前的图层
- */
+/** 图层:底层是当前标签页,顶层是上下文菜单 */
 const layers: { content: WebContentsView | null; overlay: WebContentsView | null } = {
   content: null,
   overlay: null
 }
 
-/** 已经真正挂载到窗口上的图层顺序
- * 用于无变化就不动的比较 */
+/** 已挂载到窗口的图层顺序,用于跳过无变化的同步 */
 let attached: WebContentsView[] = []
 
-/** 已下发的bounds
- * 避免重复setBounds造成的抖动 */
+/** 已下发的 bounds,避免重复 setBounds 引起抖动 */
 const appliedBounds = new WeakMap<WebContentsView, Rectangle>()
 
 export function createWindow(): BrowserWindow {
@@ -59,8 +55,7 @@ export function createWindow(): BrowserWindow {
     return { action: 'deny' }
   })
 
-  // 窗口尺寸变化只影响布局
-  // 不应该顺带触发状态广播
+  // 窗口尺寸变化只影响布局,不触发状态广播
   window.on('resize', updateLayout)
   window.on('enter-full-screen', updateLayout)
   window.on('leave-full-screen', updateLayout)
@@ -88,18 +83,15 @@ export function getMainWindow(): BrowserWindow {
   return mainWindow
 }
 
-/** 主窗口是否可用
- * IPC 回调里先判断它再操作
- * 避免关闭过程中抛错 */
+/** 主窗口是否可用,IPC 回调里先判断再操作,避免关闭过程中抛错 */
 export function hasMainWindow(): boolean {
   return mainWindow !== null && !mainWindow.isDestroyed()
 }
 
-/** 主窗口自身webContents
- * 用于向 shell 渲染进程推送快照 */
+/** 主窗口自身的 webContents,用于向 shell 渲染进程推送快照 */
 export function getShellWebContents(): Electron.WebContents | null {
-  if (!hasMainWindow()) return null
-  const contents = mainWindow!.webContents
+  if (!mainWindow || mainWindow.isDestroyed()) return null
+  const contents = mainWindow.webContents
   return contents.isDestroyed() ? null : contents
 }
 
@@ -123,14 +115,12 @@ function desiredLayers(): WebContentsView[] {
   return [layers.content, layers.overlay].filter((view): view is WebContentsView => view !== null)
 }
 
-/**
- * 把期望的图层顺序同步到窗口
- */
+/** 把期望的图层顺序同步到窗口 */
 function applyLayers(): void {
-  if (!hasMainWindow()) return
-  const window = mainWindow!
-  const desired = desiredLayers()
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return
 
+  const desired = desiredLayers()
   if (desired.length === attached.length && desired.every((view, i) => attached[i] === view)) {
     return
   }
@@ -160,8 +150,9 @@ export function changeWebviewSize(size: WebviewSize): void {
 
 /** 按当前窗口尺寸重新计算各图层的位置 */
 export function updateLayout(): void {
-  if (!hasMainWindow()) return
-  const [width, height] = mainWindow!.getContentSize()
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return
+  const [width, height] = window.getContentSize()
 
   if (layers.content) {
     setBoundsIfChanged(layers.content, {

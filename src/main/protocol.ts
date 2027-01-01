@@ -31,9 +31,23 @@ export const privilegedSchemes = [
 ]
 
 /**
- * 开发模式下向 Vite 开发服务器取资源
+ * 开发模式下先按页面目录取资源,404 时回退到 renderer 根目录
+ *
+ * Vite 开发服务器以 src/renderer 为根,模块 URL 有两种形态:
+ * - 页面自己的模块:/menu/src/App.vue
+ * - 跨页面共享的模块:如 /utils/stores/config.ts
+ * 只拼页面目录会让共享模块变成 /menu/utils/... 而 404
  */
-const devFetch = (targetUrl: string): Promise<Response> => globalThis.fetch(targetUrl)
+async function fetchWithFallback(pageScoped: string, rootScoped: string): Promise<Response> {
+  const response = await fetch(pageScoped)
+  if (response.status !== 404) return response
+  return fetch(rootScoped)
+}
+
+/** 去掉子路径开头重复的页面名,得到相对页面目录的路径 */
+function stripPagePrefix(subPath: string, pageName: string): string {
+  return subPath.startsWith(`/${pageName}/`) ? subPath.slice(pageName.length + 1) : subPath
+}
 
 export function registerCbProtocol(): void {
   protocol.handle(CB_SCHEME, (request: Request): Promise<Response> => {
@@ -44,46 +58,37 @@ export function registerCbProtocol(): void {
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       const devBase = process.env['ELECTRON_RENDERER_URL']
 
-      // Vite 开发服务器的内部特殊路径
+      // Vite 开发服务器的内部路径
       if (
         subPath.startsWith('/@fs/') ||
         subPath.startsWith('/@id/') ||
         subPath.startsWith('/@vite/') ||
         subPath.startsWith('/node_modules/')
       ) {
-        return devFetch(`${devBase}${subPath}${url.search}`)
+        return fetch(`${devBase}${subPath}${url.search}`)
       }
 
       // HTML 页面本体
       if (subPath === '/' || !extname(subPath)) {
-        return devFetch(`${devBase}/${pageName}/index.html`)
+        return fetch(`${devBase}/${pageName}/index.html`)
       }
 
-      // 常规业务静态资源
-      let cleanSubPath = subPath
-      if (cleanSubPath.startsWith(`/${pageName}`)) {
-        cleanSubPath = cleanSubPath.replace(`/${pageName}`, '')
-      }
-
-      return devFetch(`${devBase}/${pageName}${cleanSubPath}${url.search}`)
+      const cleanSubPath = stripPagePrefix(subPath, pageName)
+      return fetchWithFallback(
+        `${devBase}/${pageName}${cleanSubPath}${url.search}`,
+        `${devBase}${cleanSubPath}${url.search}`
+      )
     }
 
-    // 生产环境:先按「页面目录」解析,再回退到 renderer 根目录。
-    //
-    // 打包后的 index.html 引用的是 `../assets/xxx.js`,相对 `cb-chrome://menu/`
-    // 解析后仍是 `/assets/xxx.js`(无法越过 URL 根),
-    // 因此不能只拼 `renderer/<page>/assets/...` —— 那个路径并不存在,
-    // 会让菜单页的脚本和样式全部 ERR_FILE_NOT_FOUND。
+    // 生产环境同样先按页面目录找,再回退到 renderer 根目录
+    // 打包后的 index.html 引用 ../assets/xxx.js,解析后是 /assets/xxx.js
+    // 只拼页面目录会让菜单页的脚本和样式全部 404
     if (subPath === '/' || !extname(subPath)) {
       return serveFile(join(__dirname, '../renderer', pageName, 'index.html'))
     }
 
     const rendererRoot = join(__dirname, '../renderer')
-    let cleanSubPath = subPath
-    if (cleanSubPath.startsWith(`/${pageName}/`)) {
-      cleanSubPath = cleanSubPath.slice(pageName.length + 1)
-    }
-
+    const cleanSubPath = stripPagePrefix(subPath, pageName)
     const candidates = [
       join(rendererRoot, pageName, normalize(cleanSubPath)),
       join(rendererRoot, normalize(cleanSubPath))
@@ -92,11 +97,11 @@ export function registerCbProtocol(): void {
 
     return serveFile(resolved)
   })
-  protocol.handle(ICON_SCHEME, async (request: Request): Promise<Response> => {
+
+  protocol.handle(ICON_SCHEME, (request: Request): Promise<Response> => {
     const url = new URL(request.url)
-    const noProto = decodeURIComponent(url.href.slice(url.protocol.length))
-    const req = await net.fetch(noProto)
-    return req
+    const iconUrl = decodeURIComponent(url.href.slice(url.protocol.length))
+    return net.fetch(iconUrl)
   })
 }
 

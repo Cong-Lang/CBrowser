@@ -2,9 +2,9 @@ import { app, BrowserWindow, ipcMain, protocol, session } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { installChromeWebStore } from 'electron-chrome-web-store'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
-import type { TabsState } from '../shared/types/tabs'
-import type { ExtensionsState } from '../shared/types/extensions'
 import type { MenuRequest } from '../shared/types/menu'
+import type { Config } from '../shared/types/config'
+import type { WebviewSize } from '../shared/types/window'
 import {
   ConfigChannel,
   ExtensionsChannel,
@@ -14,7 +14,7 @@ import {
   WindowChannel
 } from '../shared/ipc'
 import { privilegedSchemes, registerCbProtocol } from './protocol'
-import { createWindow, getMainWindow, changeWebviewSize } from './window'
+import { changeWebviewSize, createWindow, getMainWindow } from './window'
 import {
   activateTab,
   closeTab,
@@ -31,11 +31,9 @@ import {
 } from './tabs'
 import { abandonMenuFor, closeMenu, initMenu, openMenu } from './menu'
 import { getExtensionsSnapshot, initExtensionsState } from './extensions'
-import { getHistorise, readHistory } from './history'
+import { getHistory, readHistory } from './history'
 import { getLocalConfig, setLocalConfig } from './config'
-import { Config } from '../shared/types/config'
-
-// import { googleOAuth } from './oauth'
+import { initDownloads } from './download'
 
 app.commandLine.appendSwitch('enable-gpu-rasterization')
 protocol.registerSchemesAsPrivileged(privilegedSchemes)
@@ -51,8 +49,7 @@ app.whenReady().then(async () => {
 
   const mainWindow = createWindow()
 
-  // shell 渲染进程重载(HMR、F5、崩溃恢复)后本地状态被清空,
-  // 这里在它加载完成时主动重推一次,让两侧重新对齐
+  // shell 渲染进程重载后本地状态会被清空,加载完成时重推一次
   mainWindow.webContents.on('did-finish-load', () => {
     publishTabs()
   })
@@ -64,7 +61,7 @@ app.whenReady().then(async () => {
   const extensions = new ElectronChromeExtensions({
     license: 'GPL-3.0',
     session: session.defaultSession,
-    // 让扩展的chrome.tabs.create走标签页系统
+    // 让扩展的 chrome.tabs.create 走标签页系统
     createTab: async (details) => {
       const record = createTab(details.url ?? undefined, details.active !== false)
       if (!record) throw new Error('无法创建标签页')
@@ -82,11 +79,11 @@ app.whenReady().then(async () => {
 
   readHistory()
   initTabs(extensions)
+  initDownloads()
   await installChromeWebStore({ session: session.defaultSession })
   initExtensionsState()
   await initMenu()
   createTab()
-  // await googleOAuth()
 })
 
 app.on('window-all-closed', () => {
@@ -101,34 +98,42 @@ app.on('activate', () => {
   }
 })
 
-// 标签页 IPC
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('destroyed', () => {
+    abandonMenuFor(contents)
+  })
+})
 
-// 只读拉取
-// 渲染进程首帧或重载后补齐快照
-ipcMain.handle(TabsChannel.Get, (): TabsState => getTabsSnapshot())
+/** 只接受字符串参数的通道 */
+function onString(channel: string, handler: (value: string) => void): void {
+  ipcMain.on(channel, (_event, value: unknown) => {
+    if (typeof value === 'string') handler(value)
+  })
+}
 
-ipcMain.on(TabsChannel.Create, (_event, url?: string) => {
+// 标签页
+
+ipcMain.handle(TabsChannel.Get, () => getTabsSnapshot())
+
+ipcMain.on(TabsChannel.Create, (_event, url: unknown) => {
   createTab(typeof url === 'string' ? url : undefined)
 })
 
-ipcMain.on(TabsChannel.Activate, (_event, tabId: unknown) => {
-  if (typeof tabId === 'string') activateTab(tabId)
-})
+onString(TabsChannel.Activate, activateTab)
+onString(TabsChannel.Reload, reloadTab)
 
 ipcMain.on(TabsChannel.Close, (_event, tabId: unknown) => {
-  const tabs = getTabs()
-  const mainWindow = getMainWindow()
-  if (tabs.length > 1) {
-    if (typeof tabId === 'string') closeTab(tabId)
+  if (typeof tabId !== 'string') return
+  if (getTabs().length > 1) {
+    closeTab(tabId)
   } else {
-    mainWindow.close()
+    getMainWindow().close()
   }
 })
 
 ipcMain.on(TabsChannel.Reorder, (_event, orderedIds: unknown) => {
-  if (Array.isArray(orderedIds) && orderedIds.every((id) => typeof id === 'string')) {
-    reorderTabs(orderedIds as string[])
-  }
+  if (!Array.isArray(orderedIds) || !orderedIds.every((id) => typeof id === 'string')) return
+  reorderTabs(orderedIds)
 })
 
 ipcMain.on(TabsChannel.Navigate, (_event, tabId: unknown, input: unknown) => {
@@ -137,24 +142,16 @@ ipcMain.on(TabsChannel.Navigate, (_event, tabId: unknown, input: unknown) => {
   }
 })
 
-ipcMain.on(TabsChannel.Reload, (_event, tabId: unknown) => {
-  if (typeof tabId === 'string') reloadTab(tabId)
+// 扩展
+
+ipcMain.handle(ExtensionsChannel.Get, () => getExtensionsSnapshot())
+
+// 上下文菜单
+
+ipcMain.handle(MenuChannel.Open, async (event, payload: MenuRequest) => {
+  if (!Array.isArray(payload?.items)) return null
+  return openMenu(event.sender, payload.items, Number(payload.x) || 0, Number(payload.y) || 0)
 })
-
-// 扩展IPC(只读)
-
-ipcMain.handle(ExtensionsChannel.Get, (): ExtensionsState => getExtensionsSnapshot())
-
-// 上下文菜单IPC
-
-ipcMain.handle(
-  MenuChannel.Open,
-  async (event, payload: Omit<MenuRequest, 'requestId'>): Promise<string | null> => {
-    const { items, x, y } = payload
-    if (!Array.isArray(items)) return null
-    return openMenu(event.sender, items, Number(x) || 0, Number(y) || 0)
-  }
-)
 
 ipcMain.on(MenuChannel.Select, (_event, requestId: unknown, itemId: unknown) => {
   if (typeof requestId === 'string' && typeof itemId === 'string') {
@@ -162,50 +159,33 @@ ipcMain.on(MenuChannel.Select, (_event, requestId: unknown, itemId: unknown) => 
   }
 })
 
-ipcMain.on(MenuChannel.Dismiss, (_event, requestId: unknown) => {
-  if (typeof requestId === 'string') closeMenu(requestId, null)
-})
+onString(MenuChannel.Dismiss, (requestId) => closeMenu(requestId, null))
+
+// 窗口
+
+const isNullableNumber = (value: unknown): value is number | null =>
+  value === null || typeof value === 'number'
 
 ipcMain.on(WindowChannel.UpdateSize, (_event, size: unknown) => {
-  if (typeof size === 'object') {
-    if (size && 'x' in size && 'y' in size && 'width' in size && 'height' in size) {
-      const s = size as Record<string, unknown>
-      if (
-        (typeof s.x === 'number' || s.x === null) &&
-        (typeof s.y === 'number' || s.y === null) &&
-        typeof s.width === 'number' &&
-        typeof s.height === 'number'
-      ) {
-        changeWebviewSize({
-          x: s.x,
-          y: s.y,
-          width: s.width,
-          height: s.height
-        })
-      }
-    }
-  }
+  if (!size || typeof size !== 'object') return
+  const { x, y, width, height } = size as WebviewSize
+  if (!isNullableNumber(x) || !isNullableNumber(y)) return
+  if (typeof width !== 'number' || typeof height !== 'number') return
+  changeWebviewSize({ x, y, width, height })
 })
 
-// 历史记录IPC
-ipcMain.handle(HistoryChannel.GetHistorise, (_event, offset: unknown, conut: unknown) => {
-  if (typeof offset != 'number' || typeof conut != 'number') {
-    return []
-  }
-  return getHistorise(offset, conut)
+// 历史记录
+
+ipcMain.handle(HistoryChannel.Get, (_event, offset: unknown, count: unknown) => {
+  if (typeof offset !== 'number' || typeof count !== 'number') return []
+  return getHistory(offset, count)
 })
 
-app.on('web-contents-created', (_event, contents) => {
-  contents.on('destroyed', () => {
-    abandonMenuFor(contents)
-  })
-})
+// 配置
 
-// 配置IPC
-ipcMain.handle(ConfigChannel.GetLocalConfig, () => {
-  return getLocalConfig()
-})
+ipcMain.handle(ConfigChannel.GetLocalConfig, () => getLocalConfig())
 
 ipcMain.on(ConfigChannel.SetLocalConfig, (_event, config: unknown) => {
+  if (!config || typeof config !== 'object') return
   setLocalConfig(config as Config)
 })

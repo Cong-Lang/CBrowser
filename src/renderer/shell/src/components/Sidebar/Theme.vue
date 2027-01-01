@@ -1,41 +1,35 @@
 <script setup lang="ts">
 import { configItems } from '@/shared/configs'
 import { useConfig } from '@renderer/utils/stores/config'
-import { computed } from 'vue'
+import type { Config } from '@/shared/types/config'
 
 defineEmits<{ goPage: [name: string]; goTop: [] }>()
 
-const config = useConfig()
-const themeConfig = computed({
-  get: () => config.config.value.theme,
-  set: (newTheme) => {
-    config.config.value.theme = newTheme
-  }
-})
-const themeConfigsItems = configItems.theme.items
+type ThemeKey = keyof Config['theme']
 
-const onConfigSelectChange = (event: Event, id: string): void => {
-  const ele = event.target
-  if (!ele || !('value' in ele)) return
-  themeConfig.value[id] = ele.value
+const { config } = useConfig()
+const themeItems = configItems.theme.items as Record<
+  ThemeKey,
+  { name: string; items: Record<string, string> }
+>
+
+const onSelectChange = (event: Event, key: ThemeKey): void => {
+  const target = event.target as HTMLSelectElement | null
+  if (!target) return
+  const theme: Config['theme'] = { ...config.value.theme, [key]: target.value }
+  config.value = { ...config.value, theme }
 }
 </script>
 <template>
   <div id="theme">
     <m3e-action-list variant="segmented" class="action-list">
-      <m3e-list-action v-for="(themeConfigs, id) in themeConfigsItems" :key="id">
-        {{ themeConfigs.name }}
+      <m3e-list-action v-for="(themeItem, key) in themeItems" :key="key">
+        {{ themeItem.name }}
         <m3e-form-field slot="trailing" class="list-select" hide-subscript="always">
-          <m3e-select
-            :value="themeConfig[id]"
-            @change="(event: Event) => onConfigSelectChange(event, id)"
-          >
-            <m3e-option
-              v-for="(option, optionId) in themeConfigs.items"
-              :key="optionId"
-              :value="optionId"
-              >{{ option }}</m3e-option
-            >
+          <m3e-select :value="config.theme[key]" @change="onSelectChange($event, key)">
+            <m3e-option v-for="(label, value) in themeItem.items" :key="value" :value="value">
+              {{ label }}
+            </m3e-option>
           </m3e-select>
         </m3e-form-field>
       </m3e-list-action>

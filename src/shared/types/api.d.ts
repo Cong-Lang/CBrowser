@@ -1,14 +1,14 @@
 import type { TabsState } from './tabs'
 import type { ExtensionsState } from './extensions'
 import type { Menu } from './menu'
-import { DownloadState } from './download'
-import { WebviewSize } from './window'
-import { History } from './history'
-import { Config } from './config'
+import type { DownloadState } from './download'
+import type { WebviewSize } from './window'
+import type { HistoryState } from './history'
+import type { Config } from './config'
 
 /**
  * `window.cb` 的契约
- * 所有订阅方法都返回取消订阅函数,组件卸载时只移除自己的监听
+ * 订阅方法统一返回取消订阅函数
  */
 export interface CbTabsApi {
   onState(listener: (state: TabsState) => void): () => void
@@ -27,8 +27,7 @@ export interface CbExtensionsApi {
 }
 
 export interface CbContextMenuApi {
-  /** 打开菜单并解析为被选中项的 id
-   * 取消时为 null */
+  /** 打开菜单,返回选中项的 id;取消时返回 null */
   open(items: Menu[], x: number, y: number): Promise<string | null>
 }
 
@@ -55,18 +54,18 @@ export interface CbWindowApi {
 }
 
 export interface CbHistoryApi {
-  getHistorise(offset: number, conut: number): Promise<[string, History][]>
+  getHistory(offset: number, count: number): Promise<HistoryState>
   onState(listener: (state: HistoryState) => void): () => void
 }
 
 export interface CbConfigApi {
   get(): Promise<Config>
   set(config: Config): void
+  onState(listener: (config: Config) => void): () => void
 }
 
 export interface CbApi {
   tabs: CbTabsApi
-  config: CbConfigApi
   extensions: CbExtensionsApi
   contextMenu: CbContextMenuApi
   download: CbDownloadApi

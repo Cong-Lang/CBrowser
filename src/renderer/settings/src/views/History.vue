@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { History } from '@/shared/types/history'
+import type { History } from '@/shared/types/history'
 import { onMounted, ref } from 'vue'
 
 const histories = ref<[string, History][]>([])
 
 onMounted(async () => {
-  histories.value = await window.cb.history.getHistorise(0, 200)
+  histories.value = await window.cb.history.getHistory(0, 200)
 })
 document.title = '设置 - 历史记录'
 </script>

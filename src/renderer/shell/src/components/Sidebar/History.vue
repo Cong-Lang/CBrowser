@@ -1,56 +1,45 @@
 <script setup lang="ts">
-import { History, HistoryState } from '@/shared/types/history'
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import type { HistoryState } from '@/shared/types/history'
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 
-const emit = defineEmits<{ goPage: [name: string]; goTop: [] }>()
-const historise = ref<[string, History][]>([])
-const autoReloadRef = useTemplateRef('autoReload')
-const autoLoadRef = useTemplateRef('autoLoad')
-const isScrollDown = ref(false)
-const isIntersecting = ref(false)
-const haveNewHistorise = ref(false)
-const ishavaOld = ref(true)
-const historiesOffset = ref(0)
-const initHistorise = ref(false)
-const historiesCount = 200
-const stopListening = window.cb.history.onState((state: HistoryState) => {
-  if (JSON.stringify(state) !== JSON.stringify(historise.value)) {
-    // 如果新历史记录和原来不同则刷新状态
-    haveNewHistorise.value = true
-    reloadIsScrollDown()
-    console.log(state, historise.value)
+const PAGE_SIZE = 200
+
+const emit = defineEmits<{ goTop: [] }>()
+
+const histories = ref<HistoryState>([])
+const offset = ref(0)
+const hasMore = ref(true)
+/** 视口是否停在列表顶部 */
+const atTop = ref(true)
+const showNewTip = ref(false)
+
+const topSentinelRef = useTemplateRef('topSentinel')
+const bottomSentinelRef = useTemplateRef('bottomSentinel')
+
+let topObserver: IntersectionObserver | null = null
+let bottomObserver: IntersectionObserver | null = null
+
+const reload = async (): Promise<void> => {
+  const page = await window.cb.history.getHistory(0, PAGE_SIZE)
+  histories.value = page
+  offset.value = page.length
+  hasMore.value = page.length === PAGE_SIZE
+  showNewTip.value = false
+}
+
+const loadMore = async (): Promise<void> => {
+  if (!hasMore.value) return
+  const page = await window.cb.history.getHistory(offset.value, PAGE_SIZE)
+  if (!page.length) {
+    hasMore.value = false
+    return
   }
-})
+  histories.value = [...histories.value, ...page]
+  offset.value += page.length
+}
 
-onMounted(async () => {
-  await reloadHistorise()
-  console.log(historise.value)
-
-  if (!autoReloadRef.value) return
-  const autoReloadObserver = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      isIntersecting.value = entry.isIntersecting
-      reloadIsScrollDown()
-    })
-  })
-  autoReloadObserver.observe(autoReloadRef.value)
-
-  if (!autoLoadRef.value) return
-  const autoLoadObserver = new IntersectionObserver(async (entries) => {
-    entries.forEach(async (entry) => {
-      if (entry.isIntersecting) {
-        await loadHistorise()
-      }
-    })
-  })
-  autoLoadObserver.observe(autoLoadRef.value)
-})
-
-onUnmounted(() => {
-  stopListening()
-})
-
-const scrollToStart = (): void => {
+const jumpToLatest = async (): Promise<void> => {
+  await reload()
   emit('goTop')
 }
 
@@ -58,49 +47,47 @@ const openUrl = (url: string): void => {
   window.cb.tabs.create(url)
 }
 
-const reloadIsScrollDown = async (): Promise<void> => {
-  isScrollDown.value = !isIntersecting.value && haveNewHistorise.value
-  if (isIntersecting.value && haveNewHistorise.value) {
-    await reloadHistorise()
+// 有新记录时若不在顶部只提示,在顶部则直接刷新
+const stopListening = window.cb.history.onState(() => {
+  if (atTop.value) {
+    void reload()
+  } else {
+    showNewTip.value = true
   }
-}
+})
 
-const reloadHistorise = async (): Promise<void> => {
-  // 刷新操作
-  historiesOffset.value = 0
+onMounted(async () => {
+  await reload()
 
-  const newHistorise = await window.cb.history.getHistorise(historiesOffset.value, historiesCount)
-  historise.value = newHistorise
-  historiesOffset.value += newHistorise.length
-  haveNewHistorise.value = false
-  ishavaOld.value = true
-  initHistorise.value = true
-  console.log(historiesOffset.value)
-}
-
-const loadHistorise = async (): Promise<void> => {
-  // 增加操作
-  if (!ishavaOld.value || !initHistorise.value) return
-
-  const oldHistorise = await window.cb.history.getHistorise(historiesOffset.value, historiesCount)
-  historise.value = [...historise.value, ...oldHistorise]
-  if (oldHistorise.length <= 0) {
-    ishavaOld.value = false
+  if (topSentinelRef.value) {
+    topObserver = new IntersectionObserver(([entry]) => {
+      if (!entry) return
+      atTop.value = entry.isIntersecting
+      if (entry.isIntersecting && showNewTip.value) void reload()
+    })
+    topObserver.observe(topSentinelRef.value)
   }
-  historiesOffset.value += oldHistorise.length
-  console.log(historiesOffset.value)
-}
 
-const clickNewHistorise = async (): Promise<void> => {
-  scrollToStart()
-}
+  if (bottomSentinelRef.value) {
+    bottomObserver = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) void loadMore()
+    })
+    bottomObserver.observe(bottomSentinelRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  stopListening()
+  topObserver?.disconnect()
+  bottomObserver?.disconnect()
+})
 </script>
 <template>
   <div id="history">
-    <div ref="autoReload" class="auto-reload"></div>
+    <div ref="topSentinel" class="sentinel"></div>
     <Transition name="top-tip">
-      <div v-if="isScrollDown" class="top-tip">
-        <m3e-button variant="filled" class="top-tip-button" @click="clickNewHistorise">
+      <div v-if="showNewTip" class="top-tip">
+        <m3e-button variant="filled" class="top-tip-button" @click="jumpToLatest">
           <m3e-icon slot="icon" name="arrow_upward"></m3e-icon>
           新记录
         </m3e-button>
@@ -108,16 +95,16 @@ const clickNewHistorise = async (): Promise<void> => {
     </Transition>
     <m3e-action-list variant="segmented" class="action-list">
       <m3e-list-action
-        v-for="history in historise"
-        :key="history[0]"
+        v-for="[url, history] in histories"
+        :key="url"
         class="action"
-        @click="openUrl(history[0])"
+        @click="openUrl(url)"
       >
-        <span class="action-text">{{ history[1].title }}</span>
-        <span slot="supporting-text" class="action-text">{{ history[0] }}</span>
+        <span class="action-text">{{ history.title }}</span>
+        <span slot="supporting-text" class="action-text">{{ url }}</span>
       </m3e-list-action>
     </m3e-action-list>
-    <div ref="autoLoad" class="auto-load"></div>
+    <div ref="bottomSentinel" class="sentinel"></div>
   </div>
 </template>
 <style lang="scss" scoped>
@@ -134,12 +121,8 @@ const clickNewHistorise = async (): Promise<void> => {
     justify-content: center;
     align-items: center;
   }
-  .auto-reload {
-    height: 0px;
-    width: 100%;
-  }
-  .auto-load {
-    height: 0px;
+  .sentinel {
+    height: 0;
     width: 100%;
   }
   .action-list {

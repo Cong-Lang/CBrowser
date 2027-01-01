@@ -3,22 +3,21 @@ import { M3eMenuElement, M3eMenuTriggerElement } from '@m3e/web/menu'
 import { onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { sleep } from '../../../shared/utils/sleep'
 import type { Menu } from '../../../shared/types/menu'
+import { useConfig } from '@renderer/utils/stores/config'
 
-/**
- * 上下文菜单窗口
- */
+/** 上下文菜单窗口 */
 
 const x = ref('0px')
 const y = ref('0px')
 const menuItems = ref<Menu[]>([])
 const menuRef = useTemplateRef<M3eMenuElement>('menu')
 const triggerRef = useTemplateRef<M3eMenuTriggerElement>('trigger')
+const { config } = useConfig()
 
-/** 当前请求
- * null为没有待处理的菜单 */
+/** 当前请求,没有待处理菜单时为 null */
 const activeRequestId = ref<string | null>(null)
-/** 已选中的项
- * 菜单关闭时决定上报select还是dismiss */
+
+/** 已选中的项,菜单关闭时决定上报 select 还是 dismiss */
 let selectedItemId: string | null = null
 
 const stopShowListener = window.cb.menuHost.onShow(async ({ requestId, items, x: mx, y: my }) => {
@@ -39,12 +38,12 @@ const stopShowListener = window.cb.menuHost.onShow(async ({ requestId, items, x:
   x.value = `${mx}px`
   y.value = `${my}px`
 
-  // 等DOM把 trigger移到新坐标后再定位菜单
+  // 等 DOM 把 trigger 移到新坐标后再定位菜单
   await new Promise((resolve) => requestAnimationFrame(resolve))
   await menu.show(trigger)
 })
 
-/** 菜单开合状态变化;`closed`是唯一的结果上报出口 */
+/** 菜单开合状态变化,closed 是唯一的结果上报出口 */
 const onToggle = async (event: Event): Promise<void> => {
   const toggleEvent = event as ToggleEvent
   if (toggleEvent.newState !== 'closed') return
@@ -53,6 +52,7 @@ const onToggle = async (event: Event): Promise<void> => {
   if (!requestId) return
   activeRequestId.value = null
 
+  // 等关闭动画播完再上报
   await sleep(150)
   if (selectedItemId !== null) {
     window.cb.menuHost.select(requestId, selectedItemId)
@@ -62,16 +62,12 @@ const onToggle = async (event: Event): Promise<void> => {
   selectedItemId = null
 }
 
-/**
- * 记录选中项后交给菜单自行关闭
- */
+/** 记录选中项,关闭交给菜单自己完成 */
 const onItemClick = (itemId: string): void => {
   selectedItemId = itemId
 }
 
-/** 点击菜单外的透明区域
- * 直接关菜单
- * 结果由 onToggle 上报为取消 */
+/** 点击菜单外的透明区域时直接关闭,结果由 onToggle 上报为取消 */
 const onBackdropClick = async (): Promise<void> => {
   menuRef.value?.hide()
   if (activeRequestId.value && !menuRef.value?.isOpen) {
@@ -89,7 +85,12 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <Teleport to="body">
-    <m3e-theme scheme="dark">
+    <m3e-theme
+      motion="expressive"
+      :variant="config.theme.variant"
+      color="#4285F4"
+      :scheme="config.theme.scheme"
+    >
       <div class="menu" @click="onBackdropClick" @contextmenu.prevent>
         <div ref="trigger" class="trigger">
           <m3e-menu-trigger></m3e-menu-trigger>

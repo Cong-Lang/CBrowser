@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { useTemplateRef, watch } from 'vue'
+import { useElementBounding } from '@vueuse/core'
 import Sidebar from './components/Sidebar.vue'
 import Tabs from './components/Tabs.vue'
-import { useElementBounding } from '@vueuse/core'
 import { useConfig } from '@renderer/utils/stores/config'
 
 const webviewRef = useTemplateRef('webview')
-const config = useConfig()
+const { config } = useConfig()
 const { x, y, width, height } = useElementBounding(webviewRef)
 
+// 把 webview 占位元素的实时位置同步给主进程
 watch([x, y, width, height], ([newX, newY, newWidth, newHeight]) => {
   window.cb.window.updateSize({
     height: newHeight,
@@ -22,13 +23,13 @@ watch([x, y, width, height], ([newX, newY, newWidth, newHeight]) => {
 <template>
   <Teleport to="body">
     <m3e-theme
-      :motion="config.config.value.theme.variant"
-      :variant="config.config.value.theme.variant"
+      motion="expressive"
+      :variant="config.theme.variant"
       color="#4285F4"
-      :scheme="config.config.value.theme.scheme"
+      :scheme="config.theme.scheme"
     >
       <div id="shell">
-        <div :class="['density-3', 'shell-tabs']">
+        <div class="density-3 shell-tabs">
           <Tabs />
         </div>
         <div class="webview-div">
