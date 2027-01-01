@@ -4,6 +4,7 @@ import type { Menu } from './menu'
 import { DownloadState } from './download'
 import { WebviewSize } from './window'
 import { History } from './history'
+import { Config } from './config'
 
 /**
  * `window.cb` 的契约
@@ -58,12 +59,19 @@ export interface CbHistoryApi {
   onState(listener: (state: HistoryState) => void): () => void
 }
 
+export interface CbConfigApi {
+  get(): Promise<Config>
+  set(config: Config): void
+}
+
 export interface CbApi {
   tabs: CbTabsApi
+  config: CbConfigApi
   extensions: CbExtensionsApi
   contextMenu: CbContextMenuApi
   download: CbDownloadApi
   window: CbWindowApi
   history: CbHistoryApi
   menuHost: CbMenuHostApi
+  config: CbConfigApi
 }

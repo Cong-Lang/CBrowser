@@ -3,6 +3,8 @@
   "include": [
     "src/renderer/**/src/env.d.ts",
     "src/renderer/**/src/**/*",
+    "src/renderer/**/**/*",
+    "src/renderer/**/src/**/*.vue",
     "src/renderer/**/src/**/*.vue",
     "src/shared/**/*",
     "src/preload/*.d.ts"
@@ -11,9 +13,12 @@
     "composite": true,
     "baseUrl": ".",
     "paths": {
-      "@renderer/*": [
-        "src/renderer/shell/src/*"
-      ]
+      "@renderer/shell/*": ["src/renderer/shell/src/*"],
+      "@renderer/shell":  ["src/renderer/shell/src"],
+      "@renderer/utils/*": ["src/renderer/utils/*"],
+      "@renderer/utils":  ["src/renderer/utils"],
+      "@/*": ["src/*"],
+      "@/": ["src"],
     },
     "types": ["chrome"]
   }

@@ -13,6 +13,12 @@ const pages = shallowRef({
     name: 'history',
     title: '历史记录',
     component: markRaw(defineAsyncComponent(() => import('./Sidebar/History.vue')))
+  },
+  theme: {
+    isHome: false,
+    name: 'theme',
+    title: '主题',
+    component: markRaw(defineAsyncComponent(() => import('./Sidebar/Theme.vue')))
   }
 })
 const currentPage = ref(pages.value.home)

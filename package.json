@@ -28,7 +28,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@elysia/node": "^1.4.6",
-    "@m3e/web": "^2.7.7",
+    "@m3e/web": "^2.14.1",
     "@sinclair/typebox": "^0.34.52",
     "@vfx-js/core": "^1.1.0",
     "@vueuse/core": "^14.4.0",

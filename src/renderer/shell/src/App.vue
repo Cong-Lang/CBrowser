@@ -3,8 +3,10 @@ import { useTemplateRef, watch } from 'vue'
 import Sidebar from './components/Sidebar.vue'
 import Tabs from './components/Tabs.vue'
 import { useElementBounding } from '@vueuse/core'
+import { useConfig } from '@renderer/utils/stores/config'
 
 const webviewRef = useTemplateRef('webview')
+const config = useConfig()
 const { x, y, width, height } = useElementBounding(webviewRef)
 
 watch([x, y, width, height], ([newX, newY, newWidth, newHeight]) => {
@@ -19,7 +21,12 @@ watch([x, y, width, height], ([newX, newY, newWidth, newHeight]) => {
 
 <template>
   <Teleport to="body">
-    <m3e-theme scheme="dark">
+    <m3e-theme
+      :motion="config.config.value.theme.variant"
+      :variant="config.config.value.theme.variant"
+      color="#4285F4"
+      :scheme="config.config.value.theme.scheme"
+    >
       <div id="shell">
         <div :class="['density-3', 'shell-tabs']">
           <Tabs />

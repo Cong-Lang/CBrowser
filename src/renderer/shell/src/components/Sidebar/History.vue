@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { History, HistoryState } from 'src/shared/types/history'
+import { History, HistoryState } from '@/shared/types/history'
 import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 
 const emit = defineEmits<{ goPage: [name: string]; goTop: [] }>()

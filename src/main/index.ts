@@ -6,6 +6,7 @@ import type { TabsState } from '../shared/types/tabs'
 import type { ExtensionsState } from '../shared/types/extensions'
 import type { MenuRequest } from '../shared/types/menu'
 import {
+  ConfigChannel,
   ExtensionsChannel,
   HistoryChannel,
   MenuChannel,
@@ -31,6 +32,8 @@ import {
 import { abandonMenuFor, closeMenu, initMenu, openMenu } from './menu'
 import { getExtensionsSnapshot, initExtensionsState } from './extensions'
 import { getHistorise, readHistory } from './history'
+import { getLocalConfig, setLocalConfig } from './config'
+import { Config } from '../shared/types/config'
 
 // import { googleOAuth } from './oauth'
 
@@ -196,4 +199,13 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('destroyed', () => {
     abandonMenuFor(contents)
   })
+})
+
+// 配置IPC
+ipcMain.handle(ConfigChannel.GetLocalConfig, () => {
+  return getLocalConfig()
+})
+
+ipcMain.on(ConfigChannel.SetLocalConfig, (_event, config: unknown) => {
+  setLocalConfig(config as Config)
 })

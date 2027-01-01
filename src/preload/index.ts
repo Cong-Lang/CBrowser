@@ -4,6 +4,7 @@ import 'electron-chrome-extensions/preload'
 import 'electron-chrome-web-store/preload'
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
 import {
+  ConfigChannel,
   DownloadChannel,
   ExtensionsChannel,
   HistoryChannel,
@@ -18,6 +19,7 @@ import type { CbApi, MenuShowPayload } from '../shared/types/api'
 import { DownloadState } from '../shared/types/download'
 import { WebviewSize } from '../shared/types/window'
 import { History, HistoryState } from '../shared/types/history'
+import { Config } from '../shared/types/config'
 
 /**
  * 暴露给渲染进程的受限API
@@ -136,6 +138,14 @@ const api: CbApi = {
     },
     dismiss(requestId: string): void {
       ipcRenderer.send(MenuChannel.Dismiss, requestId)
+    }
+  },
+  config: {
+    async get(): Promise<Config> {
+      return await ipcRenderer.invoke(ConfigChannel.GetLocalConfig)
+    },
+    set(config: Config) {
+      ipcRenderer.send(ConfigChannel.SetLocalConfig, config)
     }
   }
 }

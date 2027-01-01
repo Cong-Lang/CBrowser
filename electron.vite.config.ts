@@ -27,7 +27,9 @@ export default defineConfig({
     resolve: {
       alias: {
         '@renderer/shell': resolve('src/renderer/shell/src'),
-        '@renderer/settings': resolve('src/renderer/settings/src')
+        '@renderer/settings': resolve('src/renderer/settings/src'),
+        '@renderer/utils': resolve('src/renderer/utils'),
+        '@': resolve('src')
       }
     },
     plugins: [

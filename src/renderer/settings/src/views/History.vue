@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { History } from 'src/shared/types/history'
+import { History } from '@/shared/types/history'
 import { onMounted, ref } from 'vue'
 
 const histories = ref<[string, History][]>([])

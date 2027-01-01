@@ -56,3 +56,10 @@ export const HistoryChannel = {
   /** 主进程推送完整历史记录快照 */
   State: 'history:state'
 }
+
+export const ConfigChannel = {
+  /** 获取本地配置 */
+  GetLocalConfig: 'config:get',
+  /** 更新本地配置 */
+  SetLocalConfig: 'config:set'
+}
