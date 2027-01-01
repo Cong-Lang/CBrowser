@@ -1,6 +1,6 @@
 {
   "name": "CBrowser",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "CBrowser",
   "main": "./out/main/index.js",
   "type": "module",

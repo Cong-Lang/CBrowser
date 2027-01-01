@@ -2,7 +2,7 @@ import { WebContentsView, type WebContents } from 'electron'
 import { join } from 'node:path'
 import type { Menu, MenuResult } from '../shared/types/menu'
 import { MenuChannel } from '../shared/ipc'
-import { forgetView, setOverlayView, updateLayout } from './window'
+import { forgetView, setOverlayView } from './window'
 
 /**
  * 上下文菜单覆盖层
@@ -70,7 +70,6 @@ export async function openMenu(
   pending = { requestId, requester }
 
   setOverlayView(menuView)
-  updateLayout()
   menuView.setVisible(true)
   menuView.webContents.send(MenuChannel.Show, { requestId, items, x, y })
   // 菜单需要键盘焦点才能用方向键选择

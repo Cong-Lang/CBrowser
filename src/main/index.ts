@@ -168,6 +168,7 @@ const isNullableNumber = (value: unknown): value is number | null =>
 
 ipcMain.on(WindowChannel.UpdateSize, (_event, size: unknown) => {
   if (!size || typeof size !== 'object') return
+
   const { x, y, width, height } = size as WebviewSize
   if (!isNullableNumber(x) || !isNullableNumber(y)) return
   if (typeof width !== 'number' || typeof height !== 'number') return

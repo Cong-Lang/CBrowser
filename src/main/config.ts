@@ -19,7 +19,7 @@ export function getLocalConfig(): Config {
 
 export function setLocalConfig(config: Config): void {
   setStore(CONFIG_KEY, config)
-  // 推送给所有窗口,让菜单这类独立渲染进程也能跟随最新主题
+  // 推送给所有渲染进程,让菜单这类独立窗口也能跟随最新主题
   for (const contents of webContents.getAllWebContents()) {
     if (!contents.isDestroyed()) contents.send(ConfigChannel.State, config)
   }

@@ -39,9 +39,7 @@ function scheduleBroadcast(): void {
     scheduled = false
     cache = readFromSession()
     revision += 1
-    const contents = getShellWebContents()
-    if (!contents) return
-    contents.send(ExtensionsChannel.State, getExtensionsSnapshot())
+    getShellWebContents()?.send(ExtensionsChannel.State, getExtensionsSnapshot())
   })
 }
 
